@@ -1,0 +1,23 @@
+server:
+  port: ${SERVER_PORT:8080}
+
+llm:
+  guard:
+    enabled: true
+    providers:
+      - name: mock-primary
+        base-url: http://localhost:${server.port:8080}/mock/primary/v1
+        api-key: demo-mock-key
+        model: mock-gpt-primary
+        timeout-ms: 5000
+      - name: mock-backup
+        base-url: http://localhost:${server.port:8080}/mock/backup/v1
+        api-key: demo-mock-key
+        model: mock-gpt-backup
+        timeout-ms: 5000
+    repair:
+      enabled: true
+      max-retries: 2
+    audit:
+      enabled: true
+      log-payload: false
