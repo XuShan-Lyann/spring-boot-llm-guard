@@ -3,20 +3,37 @@ package io.github.llmguard.core.context;
 import io.github.llmguard.core.model.TokenUsage;
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.LinkedHashMap;
+import java.util.Locale;
+import java.util.Map;
 
 /**
- * ThreadLocal stack tracking token usage and monetary cost across nested
+ * ThreadLocal stack tracking token usage and per-currency monetary cost across nested
  * {@code @LlmRateLimit} / {@code @LlmBudgetLimit} calls.
  */
 public final class TokenUsageContext {
 
     private static final ThreadLocal<Deque<MutableUsage>> CONTEXT = new ThreadLocal<>();
 
-    public record UsageSnapshot(TokenUsage tokenUsage, long costMicros) {
-        public static final UsageSnapshot ZERO = new UsageSnapshot(TokenUsage.ZERO, 0L);
+    public record UsageSnapshot(
+            TokenUsage tokenUsage,
+            long costMicros,
+            Map<String, Long> costMicrosByCurrency
+    ) {
+        public static final UsageSnapshot ZERO = new UsageSnapshot(TokenUsage.ZERO, 0L, Map.of());
 
         public UsageSnapshot {
             tokenUsage = tokenUsage == null ? TokenUsage.ZERO : tokenUsage;
+            costMicrosByCurrency = costMicrosByCurrency == null ? Map.of() : Map.copyOf(costMicrosByCurrency);
+        }
+
+        public UsageSnapshot(TokenUsage tokenUsage, long costMicros) {
+            this(tokenUsage, costMicros, costMicros > 0L ? Map.of("USD", costMicros) : Map.of());
+        }
+
+        public long costMicrosForCurrency(String currency) {
+            String norm = normalizeCurrency(currency);
+            return costMicrosByCurrency.getOrDefault(norm, 0L);
         }
     }
 
@@ -39,13 +56,20 @@ public final class TokenUsageContext {
      * Adds token usage to the active top frame; silently ignored if no frame is active.
      */
     public static void record(TokenUsage usage) {
-        record(usage, 0L);
+        record(usage, 0L, "USD");
     }
 
     /**
-     * Adds token usage and monetary cost (in micro-units) to the active top frame.
+     * Adds token usage and USD monetary cost (in micro-units) to the active top frame.
      */
     public static void record(TokenUsage usage, long costMicros) {
+        record(usage, costMicros, "USD");
+    }
+
+    /**
+     * Adds token usage and currency-tagged monetary cost (in micro-units) to the active top frame.
+     */
+    public static void record(TokenUsage usage, long costMicros, String currency) {
         if (usage == null && costMicros <= 0L) {
             return;
         }
@@ -53,7 +77,7 @@ public final class TokenUsageContext {
         if (stack == null || stack.isEmpty()) {
             return;
         }
-        stack.peek().add(usage, Math.max(0L, costMicros));
+        stack.peek().add(usage, Math.max(0L, costMicros), currency);
     }
 
     /**
@@ -77,7 +101,8 @@ public final class TokenUsageContext {
             CONTEXT.remove();
         } else {
             MutableUsage parent = stack.peek();
-            parent.add(popped.tokenUsage(), popped.costMicros());
+            parent.addTokens(popped.tokenUsage());
+            popped.costMicrosByCurrency().forEach((curr, amt) -> parent.addCost(amt, curr));
         }
         return popped;
     }
@@ -90,29 +115,46 @@ public final class TokenUsageContext {
         return stack != null && !stack.isEmpty();
     }
 
+    private static String normalizeCurrency(String currency) {
+        return (currency == null || currency.isBlank())
+                ? "USD"
+                : currency.trim().toUpperCase(Locale.ROOT);
+    }
+
     private static final class MutableUsage {
         private long promptTokens;
         private long completionTokens;
         private long totalTokens;
         private boolean estimated;
         private long costMicros;
+        private final Map<String, Long> costByCurrency = new LinkedHashMap<>();
 
-        void add(TokenUsage usage, long costMicros) {
+        void add(TokenUsage usage, long costMicros, String currency) {
+            addTokens(usage);
+            addCost(costMicros, currency);
+        }
+
+        void addTokens(TokenUsage usage) {
             if (usage != null) {
                 this.promptTokens += usage.promptTokens();
                 this.completionTokens += usage.completionTokens();
                 this.totalTokens += usage.totalTokens();
                 this.estimated = this.estimated || usage.estimated();
             }
+        }
+
+        void addCost(long costMicros, String currency) {
             if (costMicros > 0L) {
                 this.costMicros += costMicros;
+                this.costByCurrency.merge(normalizeCurrency(currency), costMicros, Long::sum);
             }
         }
 
         UsageSnapshot toSnapshot() {
             return new UsageSnapshot(
                     new TokenUsage(promptTokens, completionTokens, totalTokens, estimated),
-                    costMicros
+                    costMicros,
+                    costByCurrency
             );
         }
     }

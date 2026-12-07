@@ -8,6 +8,9 @@ import java.lang.annotation.Target;
 
 /**
  * Declares token-based rate limiting over a business method using a SpEL quota key.
+ * <p>
+ * Usage accumulation relies on {@code ThreadLocal} ({@code TokenUsageContext}) and applies to
+ * synchronous/blocking methods only (not {@code @Async}, {@code CompletableFuture}, or reactive return types).
  */
 @Target(ElementType.METHOD)
 @Retention(RetentionPolicy.RUNTIME)

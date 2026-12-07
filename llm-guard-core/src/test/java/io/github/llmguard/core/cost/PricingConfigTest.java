@@ -34,4 +34,11 @@ class PricingConfigTest {
         assertThatThrownBy(() -> PricingConfig.amountToMicros(-1.0))
                 .isInstanceOf(IllegalArgumentException.class);
     }
+
+    @Test
+    void shouldComputeConservativeCostWhenOnlyTotalTokensProvided() {
+        PricingConfig pricing = new PricingConfig(new BigDecimal("1.50"), new BigDecimal("6.00"), "USD");
+        long micros = pricing.calculateCostMicros(new TokenUsage(0, 0, 1_000, false));
+        assertThat(micros).isEqualTo(6_000L);
+    }
 }

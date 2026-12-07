@@ -193,4 +193,23 @@ class DefaultJsonRepairEngineTest {
             assertThat(relaxedResult.repairAttempts()).isZero();
         }
     }
+
+    @Test
+    void shouldPreferJsonFenceWhenMultipleMarkdownBlocksPresent() {
+        DefaultJsonRepairEngine engine = new DefaultJsonRepairEngine(objectMapper, RepairConfig.DEFAULT);
+        String multiBlock = """
+                First let's look at an unrelated snippet:
+                ```text
+                note: ignore this block
+                ```
+                Now here is the result:
+                ```json
+                {"name": "Diana", "age": 31}
+                ```
+                And a trailing note:
+                ```bash
+                echo done
+                ```""";
+        assertThat(engine.sanitize(multiBlock)).isEqualTo("{\"name\": \"Diana\", \"age\": 31}");
+    }
 }

@@ -16,12 +16,20 @@ import java.util.Objects;
 import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.annotation.Around;
 import org.aspectj.lang.annotation.Aspect;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 
 /**
  * Spring AOP aspect enforcing {@link LlmRateLimit} token budgets with SpEL key resolution.
  */
 @Aspect
+@Order(LlmRateLimitAspect.DEFAULT_ORDER)
 public class LlmRateLimitAspect {
+
+    public static final int DEFAULT_ORDER = Ordered.HIGHEST_PRECEDENCE + 100;
+    private static final Logger log = LoggerFactory.getLogger(LlmRateLimitAspect.class);
 
     private final TokenQuotaStore quotaStore;
     private final AuditLogger auditLogger;
@@ -90,7 +98,12 @@ public class LlmRateLimitAspect {
         } finally {
             TokenUsage consumed = TokenUsageContext.exit();
             if (consumed.totalTokens() > 0) {
-                quotaStore.consume(quotaKey, consumed.totalTokens(), rateLimit.windowSeconds());
+                try {
+                    quotaStore.consume(quotaKey, consumed.totalTokens(), rateLimit.windowSeconds());
+                } catch (RuntimeException ex) {
+                    log.warn("Failed to record token quota usage for key '{}' ({} tokens): {}",
+                            quotaKey, consumed.totalTokens(), ex.getMessage());
+                }
             }
         }
     }

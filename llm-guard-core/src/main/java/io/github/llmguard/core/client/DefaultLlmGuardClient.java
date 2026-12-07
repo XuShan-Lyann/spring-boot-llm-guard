@@ -34,6 +34,7 @@ import java.util.Objects;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Pattern;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
@@ -48,9 +49,12 @@ import org.springframework.web.client.RestClientException;
 /**
  * Default {@link LlmGuardClient} backed by per-provider {@link RestClient} instances over JDK {@link HttpClient}.
  */
-public class DefaultLlmGuardClient implements LlmGuardClient {
+public class DefaultLlmGuardClient implements LlmGuardClient, AutoCloseable {
 
     private static final Logger log = LoggerFactory.getLogger(DefaultLlmGuardClient.class);
+    private static final Pattern SENSITIVE_QUERY_PARAM = Pattern.compile(
+            "(?i)([?&](?:api_key|apikey|key|token|access_token)=)[^&\\s\"'<>]+"
+    );
 
     private final List<ProviderEntry> providers;
     private final ObjectMapper objectMapper;
@@ -89,7 +93,7 @@ public class DefaultLlmGuardClient implements LlmGuardClient {
 
         List<ProviderConfig> safeConfigs = providerConfigs == null ? List.of() : List.copyOf(providerConfigs);
         this.providers = safeConfigs.stream()
-                .map(cfg -> new ProviderEntry(cfg, createRestClient(cfg)))
+                .map(DefaultLlmGuardClient::createProviderEntry)
                 .toList();
     }
 
@@ -213,6 +217,12 @@ public class DefaultLlmGuardClient implements LlmGuardClient {
                         preferredProviderIndex.set(repairOutcome.providerIndex());
                         LlmResponse repairResponse = repairOutcome.response();
                         totalUsage.updateAndGet(existing -> existing.plus(repairResponse.usage()));
+                        if (repairResponse.costMicros() > 0L
+                                && currency.get() != null
+                                && !currency.get().equalsIgnoreCase(repairResponse.currency())) {
+                            log.warn("Mixed provider currencies during JSON repair: initial={}, repair={}",
+                                    currency.get(), repairResponse.currency());
+                        }
                         totalCostMicros.addAndGet(repairResponse.costMicros());
                         currency.set(repairResponse.currency());
                         totalFailoverCount.addAndGet(repairResponse.failoverCount());
@@ -324,7 +334,7 @@ public class DefaultLlmGuardClient implements LlmGuardClient {
                 ParsedChatCompletion completion = parseChatCompletion(config, rawJson, request);
                 long costMicros = config.pricing().calculateCostMicros(completion.usage());
                 String currency = config.pricing().currency();
-                TokenUsageContext.record(completion.usage(), costMicros);
+                TokenUsageContext.record(completion.usage(), costMicros, currency);
                 long latencyMs = elapsedMillis(attemptStart);
 
                 LlmResponse response = new LlmResponse(
@@ -399,7 +409,11 @@ public class DefaultLlmGuardClient implements LlmGuardClient {
             if (ex instanceof IllegalStateException ise) {
                 throw ise;
             }
-            throw new IllegalStateException("Invalid JSON response from provider " + config.name() + ": " + ex.getMessage(), ex);
+            throw new IllegalStateException(
+                    "Invalid JSON response from provider " + config.name() + ": "
+                            + sanitizeSecrets(ex.getMessage(), config.apiKey()),
+                    ex
+            );
         }
     }
 
@@ -445,19 +459,32 @@ public class DefaultLlmGuardClient implements LlmGuardClient {
         return body;
     }
 
-    private static RestClient createRestClient(ProviderConfig config) {
+    private static ProviderEntry createProviderEntry(ProviderConfig config) {
         Duration timeout = Duration.ofMillis(config.timeoutMs());
         HttpClient httpClient = HttpClient.newBuilder()
                 .connectTimeout(timeout)
                 .build();
         JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
         requestFactory.setReadTimeout(timeout);
-        return RestClient.builder()
+        RestClient restClient = RestClient.builder()
                 .baseUrl(config.normalizedBaseUrl())
                 .requestFactory(requestFactory)
                 .defaultHeader(HttpHeaders.AUTHORIZATION, "Bearer " + config.apiKey())
                 .defaultHeader(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
                 .build();
+        return new ProviderEntry(config, restClient, httpClient);
+    }
+
+    @Override
+    public void close() {
+        for (ProviderEntry entry : providers) {
+            try {
+                entry.httpClient().close();
+            } catch (RuntimeException ex) {
+                log.debug("Failed to close HttpClient for provider '{}': {}",
+                        entry.config().name(), ex.getMessage());
+            }
+        }
     }
 
     private static long elapsedMillis(long startNanos) {
@@ -474,10 +501,14 @@ public class DefaultLlmGuardClient implements LlmGuardClient {
     }
 
     private static String sanitizeSecrets(String text, String apiKey) {
-        if (text == null || apiKey == null || apiKey.isEmpty()) {
-            return text;
+        if (text == null) {
+            return null;
         }
-        return text.replace(apiKey, "***");
+        String sanitized = text;
+        if (apiKey != null && !apiKey.isEmpty()) {
+            sanitized = sanitized.replace(apiKey, "***");
+        }
+        return SENSITIVE_QUERY_PARAM.matcher(sanitized).replaceAll("$1***");
     }
 
     private static String summarizeFailure(String text) {
@@ -488,7 +519,7 @@ public class DefaultLlmGuardClient implements LlmGuardClient {
         return singleLine.length() > 200 ? singleLine.substring(0, 200) + "..." : singleLine;
     }
 
-    private record ProviderEntry(ProviderConfig config, RestClient restClient) {}
+    private record ProviderEntry(ProviderConfig config, RestClient restClient, HttpClient httpClient) {}
 
     private record ProviderCallOutcome(LlmResponse response, int providerIndex) {}
 

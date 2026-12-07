@@ -17,12 +17,20 @@ import java.util.Objects;
 import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.annotation.Around;
 import org.aspectj.lang.annotation.Aspect;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 
 /**
  * Spring AOP aspect enforcing {@link LlmBudgetLimit} monetary budgets.
  */
 @Aspect
+@Order(LlmBudgetLimitAspect.DEFAULT_ORDER)
 public class LlmBudgetLimitAspect {
+
+    public static final int DEFAULT_ORDER = Ordered.HIGHEST_PRECEDENCE + 110;
+    private static final Logger log = LoggerFactory.getLogger(LlmBudgetLimitAspect.class);
 
     private final BudgetQuotaStore budgetQuotaStore;
     private final AuditLogger auditLogger;
@@ -99,9 +107,20 @@ public class LlmBudgetLimitAspect {
             return joinPoint.proceed();
         } finally {
             TokenUsageContext.UsageSnapshot snapshot = TokenUsageContext.exitWithCost();
-            long spentMicros = snapshot.costMicros();
+            snapshot.costMicrosByCurrency().forEach((spentCurrency, amount) -> {
+                if (amount > 0L && !currency.equalsIgnoreCase(spentCurrency)) {
+                    log.warn("Cross-currency spend ({} {}) detected under @LlmBudgetLimit(currency={}) for key '{}'; skipping unscaled deduction",
+                            amount, spentCurrency, currency, budgetKey);
+                }
+            });
+            long spentMicros = snapshot.costMicrosForCurrency(currency);
             if (spentMicros > 0L) {
-                budgetQuotaStore.consume(budgetKey, spentMicros, currency, budgetLimit.windowSeconds());
+                try {
+                    budgetQuotaStore.consume(budgetKey, spentMicros, currency, budgetLimit.windowSeconds());
+                } catch (RuntimeException ex) {
+                    log.warn("Failed to record monetary budget usage for key '{}' ({} {}): {}",
+                            budgetKey, spentMicros, currency, ex.getMessage());
+                }
             }
         }
     }

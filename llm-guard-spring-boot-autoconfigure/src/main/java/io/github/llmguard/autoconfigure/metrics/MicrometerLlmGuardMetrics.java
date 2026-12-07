@@ -43,13 +43,15 @@ public class MicrometerLlmGuardMetrics implements LlmGuardMetrics {
                     .register(registry)
                     .increment();
 
-            Timer.builder("llm.guard.request.duration")
-                    .description("Latency distribution of governed LLM calls")
-                    .tag("provider", provider)
-                    .tag("model", model)
-                    .tag("status", statusTag)
-                    .register(registry)
-                    .record(Duration.ofMillis(Math.max(0L, record.latencyMs())));
+            if (status != CallStatus.QUOTA_EXCEEDED && status != CallStatus.BUDGET_EXCEEDED) {
+                Timer.builder("llm.guard.request.duration")
+                        .description("Latency distribution of governed LLM calls")
+                        .tag("provider", provider)
+                        .tag("model", model)
+                        .tag("status", statusTag)
+                        .register(registry)
+                        .record(Duration.ofMillis(Math.max(0L, record.latencyMs())));
+            }
 
             if (record.promptTokens() > 0) {
                 Counter.builder("llm.guard.tokens")

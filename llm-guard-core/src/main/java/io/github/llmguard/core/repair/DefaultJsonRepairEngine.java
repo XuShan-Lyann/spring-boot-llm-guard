@@ -169,7 +169,7 @@ public class DefaultJsonRepairEngine implements JsonRepairEngine {
     }
 
     private static String stripMarkdownFences(String text) {
-        int fenceStart = text.indexOf("```");
+        int fenceStart = findPreferredFenceStart(text);
         if (fenceStart < 0) {
             return text;
         }
@@ -177,21 +177,96 @@ public class DefaultJsonRepairEngine implements JsonRepairEngine {
         if (contentStart < 0) {
             // Single-line fence such as ```json {"a":1}```
             int afterTicks = fenceStart + 3;
+            while (afterTicks < text.length() && (text.charAt(afterTicks) == ' ' || text.charAt(afterTicks) == '\t')) {
+                afterTicks++;
+            }
             if (text.regionMatches(true, afterTicks, "json", 0, 4)) {
                 afterTicks += 4;
             }
-            int endFence = text.lastIndexOf("```");
+            int endFence = text.indexOf("```", afterTicks);
             if (endFence > afterTicks) {
                 return text.substring(afterTicks, endFence).trim();
             }
             return text.substring(afterTicks).trim();
         }
         int afterHeader = contentStart + 1;
-        int endFence = text.lastIndexOf("```");
+        int endFence = findClosingFenceLine(text, afterHeader);
+        if (endFence < 0) {
+            endFence = text.indexOf("```", afterHeader);
+        }
         if (endFence > afterHeader) {
             return text.substring(afterHeader, endFence).trim();
         }
         return text.substring(afterHeader).trim();
+    }
+
+    private static int findPreferredFenceStart(String text) {
+        int firstFence = -1;
+        int searchFrom = 0;
+        while (searchFrom < text.length()) {
+            int idx = text.indexOf("```", searchFrom);
+            if (idx < 0) {
+                break;
+            }
+            if (firstFence < 0) {
+                firstFence = idx;
+            }
+            int pos = idx + 3;
+            while (pos < text.length() && (text.charAt(pos) == ' ' || text.charAt(pos) == '\t')) {
+                pos++;
+            }
+            if (text.regionMatches(true, pos, "json", 0, 4)) {
+                int afterLang = pos + 4;
+                if (afterLang >= text.length()
+                        || Character.isWhitespace(text.charAt(afterLang))
+                        || text.charAt(afterLang) == '{'
+                        || text.charAt(afterLang) == '[') {
+                    return idx;
+                }
+            }
+            searchFrom = idx + 3;
+        }
+        return firstFence;
+    }
+
+    private static int findClosingFenceLine(String text, int fromIndex) {
+        int searchFrom = fromIndex;
+        while (searchFrom < text.length()) {
+            int idx = text.indexOf("```", searchFrom);
+            if (idx < 0) {
+                return -1;
+            }
+            int lineStart = text.lastIndexOf('\n', idx - 1);
+            int checkStart = lineStart < 0 ? 0 : lineStart + 1;
+            boolean leadingWhitespaceOnly = true;
+            for (int i = checkStart; i < idx; i++) {
+                char ch = text.charAt(i);
+                if (ch != ' ' && ch != '\t') {
+                    leadingWhitespaceOnly = false;
+                    break;
+                }
+            }
+            if (leadingWhitespaceOnly && idx >= fromIndex) {
+                int after = idx + 3;
+                boolean trailingWhitespaceOnly = true;
+                while (after < text.length()) {
+                    char ch = text.charAt(after);
+                    if (ch == '\n') {
+                        break;
+                    }
+                    if (ch != ' ' && ch != '\t' && ch != '\r') {
+                        trailingWhitespaceOnly = false;
+                        break;
+                    }
+                    after++;
+                }
+                if (trailingWhitespaceOnly) {
+                    return idx;
+                }
+            }
+            searchFrom = idx + 3;
+        }
+        return -1;
     }
 
     private static String extractOuterJson(String text) {

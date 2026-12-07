@@ -58,6 +58,12 @@ class InMemoryTokenQuotaStoreTest {
         assertThat(refreshed.remainingTokens()).isEqualTo(100);
 
         store.consume("user:1", 30, 60);
+        // Bucket keeps its original 60s window even if a caller queries with a shorter window
+        now.set(now.get().plusSeconds(20));
+        QuotaStatus midWindow = store.check("user:1", 100, 10);
+        assertThat(midWindow.usedTokens()).isEqualTo(30);
+        assertThat(midWindow.resetAfterSeconds()).isEqualTo(40);
+
         store.reset("user:1");
         assertThat(store.check("user:1", 100, 60).usedTokens()).isZero();
     }

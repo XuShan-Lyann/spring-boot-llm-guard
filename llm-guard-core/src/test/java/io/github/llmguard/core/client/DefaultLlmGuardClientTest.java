@@ -208,6 +208,22 @@ class DefaultLlmGuardClientTest {
                 .hasMessageContaining("No LLM providers configured");
     }
 
+    @Test
+    void shouldCloseQuietlyAndRedactQuerySecretsOnErrors() throws Exception {
+        try (var primary = MockLlmHttpServer.start(req -> Response.json(401, "{\"error\":\"unauthorized\"}"));
+             DefaultLlmGuardClient client = newClient(
+                     List.of(new ProviderConfig("p1", primary.baseUrl() + "?api_key=query-secret-123", "header-secret", "m1", 2000)),
+                     rec -> {}
+             )) {
+            assertThatThrownBy(() -> client.chat(LlmRequest.ofUserPrompt("hello")))
+                    .isInstanceOf(ProviderClientException.class)
+                    .satisfies(ex -> {
+                        assertThat(ex.getMessage()).doesNotContain("query-secret-123");
+                        assertThat(ex.getMessage()).doesNotContain("header-secret");
+                    });
+        }
+    }
+
     private DefaultLlmGuardClient newClient(List<ProviderConfig> configs, AuditLogger auditLogger) {
         return new DefaultLlmGuardClient(
                 configs,

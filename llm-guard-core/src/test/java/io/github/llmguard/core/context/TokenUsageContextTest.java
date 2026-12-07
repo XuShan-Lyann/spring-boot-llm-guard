@@ -13,13 +13,15 @@ class TokenUsageContextTest {
 
         TokenUsageContext.enter();
         assertThat(TokenUsageContext.isActive()).isTrue();
-        TokenUsageContext.record(new TokenUsage(10, 20, 30, false), 100_000L);
+        TokenUsageContext.record(new TokenUsage(10, 20, 30, false), 100_000L, "USD");
 
         TokenUsageContext.enter();
-        TokenUsageContext.record(new TokenUsage(5, 15, 20, true), 50_000L);
+        TokenUsageContext.record(new TokenUsage(5, 15, 20, true), 50_000L, "CNY");
         TokenUsageContext.UsageSnapshot inner = TokenUsageContext.exitWithCost();
         assertThat(inner.tokenUsage().totalTokens()).isEqualTo(20);
         assertThat(inner.costMicros()).isEqualTo(50_000L);
+        assertThat(inner.costMicrosForCurrency("CNY")).isEqualTo(50_000L);
+        assertThat(inner.costMicrosForCurrency("USD")).isZero();
         assertThat(TokenUsageContext.isActive()).isTrue();
 
         TokenUsageContext.UsageSnapshot outer = TokenUsageContext.exitWithCost();
@@ -28,6 +30,8 @@ class TokenUsageContextTest {
         assertThat(outer.tokenUsage().totalTokens()).isEqualTo(50);
         assertThat(outer.tokenUsage().estimated()).isTrue();
         assertThat(outer.costMicros()).isEqualTo(150_000L);
+        assertThat(outer.costMicrosForCurrency("USD")).isEqualTo(100_000L);
+        assertThat(outer.costMicrosForCurrency("CNY")).isEqualTo(50_000L);
         assertThat(TokenUsageContext.isActive()).isFalse();
     }
 }

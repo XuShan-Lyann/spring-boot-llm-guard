@@ -32,12 +32,12 @@ public class InMemoryTokenQuotaStore implements TokenQuotaStore {
         }
         long nowSec = clock.instant().getEpochSecond();
         WindowBucket bucket = buckets.get(key);
-        if (bucket == null || isExpired(bucket, nowSec, windowSeconds)) {
+        if (bucket == null || isExpired(bucket, nowSec)) {
             return new QuotaStatus(true, 0L, maxTokens, maxTokens, windowSeconds);
         }
         long used = bucket.consumedTokens.get();
         long elapsed = Math.max(0L, nowSec - bucket.windowStartEpochSec);
-        long resetAfter = Math.max(1L, windowSeconds - elapsed);
+        long resetAfter = Math.max(1L, bucket.windowSeconds - elapsed);
         boolean allowed = used < maxTokens;
         long remaining = Math.max(0L, maxTokens - used);
         return new QuotaStatus(allowed, used, maxTokens, remaining, resetAfter);
@@ -50,17 +50,19 @@ public class InMemoryTokenQuotaStore implements TokenQuotaStore {
             throw new IllegalArgumentException("tokens must be > 0");
         }
         long nowSec = clock.instant().getEpochSecond();
-        WindowBucket updated = buckets.compute(key, (k, existing) -> {
-            if (existing == null || isExpired(existing, nowSec, windowSeconds)) {
+        long[] updatedTotal = new long[1];
+        buckets.compute(key, (k, existing) -> {
+            if (existing == null || isExpired(existing, nowSec)) {
+                updatedTotal[0] = tokens;
                 return new WindowBucket(nowSec, windowSeconds, tokens);
             }
-            existing.consumedTokens.addAndGet(tokens);
+            updatedTotal[0] = existing.consumedTokens.addAndGet(tokens);
             return existing;
         });
         if ((writeCounter.incrementAndGet() & EVICTION_WRITE_MASK) == 0L) {
             evictExpired(nowSec);
         }
-        return updated.consumedTokens.get();
+        return updatedTotal[0];
     }
 
     @Override
@@ -71,11 +73,11 @@ public class InMemoryTokenQuotaStore implements TokenQuotaStore {
     }
 
     private void evictExpired(long nowSec) {
-        buckets.entrySet().removeIf(entry -> isExpired(entry.getValue(), nowSec, entry.getValue().windowSeconds));
+        buckets.entrySet().removeIf(entry -> isExpired(entry.getValue(), nowSec));
     }
 
-    private static boolean isExpired(WindowBucket bucket, long nowSec, long windowSeconds) {
-        return nowSec - bucket.windowStartEpochSec >= windowSeconds;
+    private static boolean isExpired(WindowBucket bucket, long nowSec) {
+        return nowSec - bucket.windowStartEpochSec >= bucket.windowSeconds;
     }
 
     private static void validateKeyAndWindow(String key, long windowSeconds) {

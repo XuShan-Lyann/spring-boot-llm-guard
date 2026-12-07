@@ -32,6 +32,10 @@ class MicrometerLlmGuardMetricsTest {
                 .tag("provider", "backup").tag("status", "SUCCESS").counter().count()).isEqualTo(1.0);
         assertThat(registry.get("llm.guard.request.duration")
                 .tag("provider", "backup").timer().count()).isEqualTo(1L);
+        assertThat(registry.find("llm.guard.request.duration")
+                .tag("status", "QUOTA_EXCEEDED").timer()).isNull();
+        assertThat(registry.find("llm.guard.request.duration")
+                .tag("status", "BUDGET_EXCEEDED").timer()).isNull();
         assertThat(registry.get("llm.guard.tokens")
                 .tag("type", "prompt").counter().count()).isEqualTo(40.0);
         assertThat(registry.get("llm.guard.tokens")

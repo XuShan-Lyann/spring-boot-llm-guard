@@ -34,11 +34,23 @@ public record PricingConfig(
      * Because input/output rates are per 1M tokens, multiplying tokens by per-1M rate yields micros directly.
      */
     public long calculateCostMicros(TokenUsage usage) {
-        if (usage == null || (usage.promptTokens() <= 0 && usage.completionTokens() <= 0)) {
+        if (usage == null) {
             return 0L;
         }
-        BigDecimal inputMicros = inputCostPerMillion.multiply(BigDecimal.valueOf(Math.max(0L, usage.promptTokens())));
-        BigDecimal outputMicros = outputCostPerMillion.multiply(BigDecimal.valueOf(Math.max(0L, usage.completionTokens())));
+        long prompt = Math.max(0L, usage.promptTokens());
+        long completion = Math.max(0L, usage.completionTokens());
+        if (prompt <= 0L && completion <= 0L) {
+            long total = Math.max(0L, usage.totalTokens());
+            if (total <= 0L) {
+                return 0L;
+            }
+            BigDecimal conservativeRate = inputCostPerMillion.max(outputCostPerMillion);
+            return conservativeRate.multiply(BigDecimal.valueOf(total))
+                    .setScale(0, RoundingMode.HALF_UP)
+                    .longValueExact();
+        }
+        BigDecimal inputMicros = inputCostPerMillion.multiply(BigDecimal.valueOf(prompt));
+        BigDecimal outputMicros = outputCostPerMillion.multiply(BigDecimal.valueOf(completion));
         return inputMicros.add(outputMicros)
                 .setScale(0, RoundingMode.HALF_UP)
                 .longValueExact();
