@@ -9,5 +9,18 @@ public record LlmResponse(
         String model,
         TokenUsage usage,
         int failoverCount,
-        long latencyMs
-) {}
+        long latencyMs,
+        long costMicros,
+        String currency
+) {
+    public LlmResponse(
+            String content,
+            String providerName,
+            String model,
+            TokenUsage usage,
+            int failoverCount,
+            long latencyMs
+    ) {
+        this(content, providerName, model, usage, failoverCount, latencyMs, 0L, "USD");
+    }
+}

@@ -27,7 +27,7 @@ public class Slf4jAuditLogger implements AuditLogger {
             CallStatus status = record.status() == null ? CallStatus.FAILED : record.status();
             switch (status) {
                 case SUCCESS -> log.info(line);
-                case QUOTA_EXCEEDED -> log.warn(line);
+                case QUOTA_EXCEEDED, BUDGET_EXCEEDED -> log.warn(line);
                 case FAILED -> log.error(line);
             }
             if (auditConfig.logPayload() && log.isDebugEnabled()) {
@@ -42,7 +42,7 @@ public class Slf4jAuditLogger implements AuditLogger {
     }
 
     private String formatLine(AuditRecord record) {
-        return "llm_guard_audit traceId=%s provider=%s model=%s status=%s latencyMs=%d promptTokens=%d completionTokens=%d totalTokens=%d tokenEstimated=%s failoverCount=%d repairAttempts=%d errorCode=%s"
+        return "llm_guard_audit traceId=%s provider=%s model=%s status=%s latencyMs=%d promptTokens=%d completionTokens=%d totalTokens=%d tokenEstimated=%s costMicros=%d currency=%s failoverCount=%d repairAttempts=%d errorCode=%s"
                 .formatted(
                         safeValue(record.traceId()),
                         safeValue(record.provider()),
@@ -53,6 +53,8 @@ public class Slf4jAuditLogger implements AuditLogger {
                         record.completionTokens(),
                         record.totalTokens(),
                         record.tokenEstimated(),
+                        record.costMicros(),
+                        safeValue(record.currency()),
                         record.failoverCount(),
                         record.repairAttempts(),
                         safeValue(record.errorCode())

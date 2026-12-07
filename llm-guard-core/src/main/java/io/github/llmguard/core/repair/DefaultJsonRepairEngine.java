@@ -29,10 +29,12 @@ public class DefaultJsonRepairEngine implements JsonRepairEngine {
 
     public DefaultJsonRepairEngine(ObjectMapper objectMapper, RepairConfig repairConfig) {
         Objects.requireNonNull(objectMapper, "objectMapper must not be null");
+        RepairConfig effectiveConfig = repairConfig == null ? RepairConfig.DEFAULT : repairConfig;
         this.mapper = objectMapper.copy()
                 .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
-                .configure(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES, true);
-        this.repairConfig = repairConfig == null ? RepairConfig.DEFAULT : repairConfig;
+                .configure(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES, true)
+                .configure(DeserializationFeature.FAIL_ON_MISSING_CREATOR_PROPERTIES, effectiveConfig.strictRequiredFields());
+        this.repairConfig = effectiveConfig;
     }
 
     @Override
@@ -63,7 +65,9 @@ public class DefaultJsonRepairEngine implements JsonRepairEngine {
         String currentContent = initialResponse.content();
         String currentProvider = initialResponse.providerName();
         String currentModel = initialResponse.model();
+        String currentCurrency = initialResponse.currency();
         TokenUsage extraUsage = TokenUsage.ZERO;
+        long extraCostMicros = 0L;
         int extraFailoverCount = 0;
         int attempts = 0;
 
@@ -86,7 +90,9 @@ public class DefaultJsonRepairEngine implements JsonRepairEngine {
                         extraUsage,
                         extraFailoverCount,
                         currentProvider,
-                        currentModel
+                        currentModel,
+                        extraCostMicros,
+                        currentCurrency
                 );
             } catch (JsonProcessingException | IllegalArgumentException ex) {
                 if (!repairConfig.enabled() || attempts >= repairConfig.maxRetries()) {
@@ -102,10 +108,12 @@ public class DefaultJsonRepairEngine implements JsonRepairEngine {
                 LlmRequest repairRequest = buildRepairRequest(originalRequest, currentContent, ex, schemaHint);
                 LlmResponse repairResponse = invoker.invoke(repairRequest);
                 extraUsage = extraUsage.plus(repairResponse.usage());
+                extraCostMicros += repairResponse.costMicros();
                 extraFailoverCount += repairResponse.failoverCount();
                 currentContent = repairResponse.content();
                 currentProvider = repairResponse.providerName();
                 currentModel = repairResponse.model();
+                currentCurrency = repairResponse.currency();
             }
         }
     }
@@ -167,6 +175,7 @@ public class DefaultJsonRepairEngine implements JsonRepairEngine {
         }
         int contentStart = text.indexOf('\n', fenceStart);
         if (contentStart < 0) {
+            // Single-line fence such as ```json {"a":1}```
             int afterTicks = fenceStart + 3;
             if (text.regionMatches(true, afterTicks, "json", 0, 4)) {
                 afterTicks += 4;

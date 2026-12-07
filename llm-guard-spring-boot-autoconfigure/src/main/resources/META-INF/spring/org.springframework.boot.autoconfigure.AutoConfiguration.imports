@@ -1,1 +1,2 @@
+io.github.llmguard.autoconfigure.LlmGuardMetricsAutoConfiguration
 io.github.llmguard.autoconfigure.LlmGuardAutoConfiguration

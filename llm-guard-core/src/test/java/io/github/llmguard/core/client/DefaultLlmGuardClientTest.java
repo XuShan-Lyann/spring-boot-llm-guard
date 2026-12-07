@@ -12,12 +12,15 @@ import io.github.llmguard.core.audit.CallStatus;
 import io.github.llmguard.core.config.AuditConfig;
 import io.github.llmguard.core.config.ProviderConfig;
 import io.github.llmguard.core.config.RepairConfig;
+import io.github.llmguard.core.cost.PricingConfig;
 import io.github.llmguard.core.exception.AllProvidersFailedException;
 import io.github.llmguard.core.exception.ProviderClientException;
+import io.github.llmguard.core.metrics.LlmGuardMetrics;
 import io.github.llmguard.core.model.LlmRequest;
 import io.github.llmguard.core.model.LlmResponse;
 import io.github.llmguard.core.repair.DefaultJsonRepairEngine;
 import io.github.llmguard.core.token.SimpleTokenEstimator;
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -150,6 +153,34 @@ class DefaultLlmGuardClientTest {
             assertThat(audits).hasSize(1);
             assertThat(audits.get(0).status()).isEqualTo(CallStatus.FAILED);
             assertThat(audits.get(0).failoverCount()).isEqualTo(1);
+        }
+    }
+
+    @Test
+    void shouldCalculateCostAndNotifyMetrics() throws Exception {
+        List<AuditRecord> audits = new ArrayList<>();
+        List<AuditRecord> metricRecords = new ArrayList<>();
+        try (var server = MockLlmHttpServer.start(req -> Response.json(200,
+                MockLlmHttpServer.openAiPayload("gpt-test", "ok", 1000, 500)))) {
+
+            PricingConfig pricing = new PricingConfig(new BigDecimal("2.00"), new BigDecimal("4.00"), "USD");
+            DefaultLlmGuardClient client = new DefaultLlmGuardClient(
+                    List.of(new ProviderConfig("priced", server.baseUrl(), "k1", "gpt-test", 2000, pricing)),
+                    objectMapper,
+                    new DefaultJsonRepairEngine(objectMapper, RepairConfig.DEFAULT),
+                    new SimpleTokenEstimator(),
+                    audits::add,
+                    AuditConfig.DEFAULT,
+                    (LlmGuardMetrics) metricRecords::add
+            );
+
+            LlmResponse response = client.chat(LlmRequest.ofUserPrompt("hi"));
+            assertThat(response.costMicros()).isEqualTo(4_000L);
+            assertThat(response.currency()).isEqualTo("USD");
+            assertThat(audits).hasSize(1);
+            assertThat(audits.get(0).costMicros()).isEqualTo(4_000L);
+            assertThat(metricRecords).hasSize(1);
+            assertThat(metricRecords.get(0).costMicros()).isEqualTo(4_000L);
         }
     }
 

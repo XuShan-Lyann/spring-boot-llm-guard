@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>io.github.llmguard</groupId>
+        <artifactId>spring-boot-llm-guard</artifactId>
+        <version>0.2.0</version>
+    </parent>
+
+    <artifactId>llm-guard-redis</artifactId>
+    <packaging>jar</packaging>
+
+    <name>llm-guard-redis</name>
+    <description>Distributed Redis Lua quota store for spring-boot-llm-guard</description>
+
+    <dependencies>
+        <dependency>
+            <groupId>io.github.llmguard</groupId>
+            <artifactId>llm-guard-core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>io.github.llmguard</groupId>
+            <artifactId>llm-guard-spring-boot-autoconfigure</artifactId>
+            <optional>true</optional>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-autoconfigure</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.data</groupId>
+            <artifactId>spring-data-redis</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-configuration-processor</artifactId>
+            <optional>true</optional>
+        </dependency>
+
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-test</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+</project>

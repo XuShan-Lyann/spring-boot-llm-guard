@@ -13,19 +13,21 @@ class TokenUsageContextTest {
 
         TokenUsageContext.enter();
         assertThat(TokenUsageContext.isActive()).isTrue();
-        TokenUsageContext.record(new TokenUsage(10, 20, 30, false));
+        TokenUsageContext.record(new TokenUsage(10, 20, 30, false), 100_000L);
 
         TokenUsageContext.enter();
-        TokenUsageContext.record(new TokenUsage(5, 15, 20, true));
-        TokenUsage inner = TokenUsageContext.exit();
-        assertThat(inner.totalTokens()).isEqualTo(20);
+        TokenUsageContext.record(new TokenUsage(5, 15, 20, true), 50_000L);
+        TokenUsageContext.UsageSnapshot inner = TokenUsageContext.exitWithCost();
+        assertThat(inner.tokenUsage().totalTokens()).isEqualTo(20);
+        assertThat(inner.costMicros()).isEqualTo(50_000L);
         assertThat(TokenUsageContext.isActive()).isTrue();
 
-        TokenUsage outer = TokenUsageContext.exit();
-        assertThat(outer.promptTokens()).isEqualTo(15);
-        assertThat(outer.completionTokens()).isEqualTo(35);
-        assertThat(outer.totalTokens()).isEqualTo(50);
-        assertThat(outer.estimated()).isTrue();
+        TokenUsageContext.UsageSnapshot outer = TokenUsageContext.exitWithCost();
+        assertThat(outer.tokenUsage().promptTokens()).isEqualTo(15);
+        assertThat(outer.tokenUsage().completionTokens()).isEqualTo(35);
+        assertThat(outer.tokenUsage().totalTokens()).isEqualTo(50);
+        assertThat(outer.tokenUsage().estimated()).isTrue();
+        assertThat(outer.costMicros()).isEqualTo(150_000L);
         assertThat(TokenUsageContext.isActive()).isFalse();
     }
 }

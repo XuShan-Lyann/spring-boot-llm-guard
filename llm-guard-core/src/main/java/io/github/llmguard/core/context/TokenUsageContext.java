@@ -5,11 +5,20 @@ import java.util.ArrayDeque;
 import java.util.Deque;
 
 /**
- * ThreadLocal stack tracking token usage across nested {@code @LlmRateLimit} calls.
+ * ThreadLocal stack tracking token usage and monetary cost across nested
+ * {@code @LlmRateLimit} / {@code @LlmBudgetLimit} calls.
  */
 public final class TokenUsageContext {
 
     private static final ThreadLocal<Deque<MutableUsage>> CONTEXT = new ThreadLocal<>();
+
+    public record UsageSnapshot(TokenUsage tokenUsage, long costMicros) {
+        public static final UsageSnapshot ZERO = new UsageSnapshot(TokenUsage.ZERO, 0L);
+
+        public UsageSnapshot {
+            tokenUsage = tokenUsage == null ? TokenUsage.ZERO : tokenUsage;
+        }
+    }
 
     private TokenUsageContext() {
     }
@@ -30,30 +39,45 @@ public final class TokenUsageContext {
      * Adds token usage to the active top frame; silently ignored if no frame is active.
      */
     public static void record(TokenUsage usage) {
-        if (usage == null) {
+        record(usage, 0L);
+    }
+
+    /**
+     * Adds token usage and monetary cost (in micro-units) to the active top frame.
+     */
+    public static void record(TokenUsage usage, long costMicros) {
+        if (usage == null && costMicros <= 0L) {
             return;
         }
         Deque<MutableUsage> stack = CONTEXT.get();
         if (stack == null || stack.isEmpty()) {
             return;
         }
-        stack.peek().add(usage);
+        stack.peek().add(usage, Math.max(0L, costMicros));
     }
 
     /**
      * Pops the active frame, merges its totals into any enclosing frame, and clears the ThreadLocal when empty.
      */
     public static TokenUsage exit() {
+        return exitWithCost().tokenUsage();
+    }
+
+    /**
+     * Pops the active frame returning tokens and monetary cost, propagating both to enclosing frames.
+     */
+    public static UsageSnapshot exitWithCost() {
         Deque<MutableUsage> stack = CONTEXT.get();
         if (stack == null || stack.isEmpty()) {
             CONTEXT.remove();
-            return TokenUsage.ZERO;
+            return UsageSnapshot.ZERO;
         }
-        TokenUsage popped = stack.pop().toImmutable();
+        UsageSnapshot popped = stack.pop().toSnapshot();
         if (stack.isEmpty()) {
             CONTEXT.remove();
         } else {
-            stack.peek().add(popped);
+            MutableUsage parent = stack.peek();
+            parent.add(popped.tokenUsage(), popped.costMicros());
         }
         return popped;
     }
@@ -71,16 +95,25 @@ public final class TokenUsageContext {
         private long completionTokens;
         private long totalTokens;
         private boolean estimated;
+        private long costMicros;
 
-        void add(TokenUsage usage) {
-            this.promptTokens += usage.promptTokens();
-            this.completionTokens += usage.completionTokens();
-            this.totalTokens += usage.totalTokens();
-            this.estimated = this.estimated || usage.estimated();
+        void add(TokenUsage usage, long costMicros) {
+            if (usage != null) {
+                this.promptTokens += usage.promptTokens();
+                this.completionTokens += usage.completionTokens();
+                this.totalTokens += usage.totalTokens();
+                this.estimated = this.estimated || usage.estimated();
+            }
+            if (costMicros > 0L) {
+                this.costMicros += costMicros;
+            }
         }
 
-        TokenUsage toImmutable() {
-            return new TokenUsage(promptTokens, completionTokens, totalTokens, estimated);
+        UsageSnapshot toSnapshot() {
+            return new UsageSnapshot(
+                    new TokenUsage(promptTokens, completionTokens, totalTokens, estimated),
+                    costMicros
+            );
         }
     }
 }

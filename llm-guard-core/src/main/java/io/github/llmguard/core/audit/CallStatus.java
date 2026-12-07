@@ -6,5 +6,6 @@ package io.github.llmguard.core.audit;
 public enum CallStatus {
     SUCCESS,
     FAILED,
-    QUOTA_EXCEEDED
+    QUOTA_EXCEEDED,
+    BUDGET_EXCEEDED
 }

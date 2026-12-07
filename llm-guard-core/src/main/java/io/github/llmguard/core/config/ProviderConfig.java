@@ -1,5 +1,7 @@
 package io.github.llmguard.core.config;
 
+import io.github.llmguard.core.cost.PricingConfig;
+
 /**
  * Immutable configuration for an OpenAI-compatible LLM provider node.
  */
@@ -8,7 +10,8 @@ public record ProviderConfig(
         String baseUrl,
         String apiKey,
         String model,
-        long timeoutMs
+        long timeoutMs,
+        PricingConfig pricing
 ) {
     public ProviderConfig {
         if (name == null || name.isBlank()) {
@@ -26,6 +29,13 @@ public record ProviderConfig(
         if (timeoutMs <= 0) {
             timeoutMs = 15_000L;
         }
+        if (pricing == null) {
+            pricing = PricingConfig.FREE;
+        }
+    }
+
+    public ProviderConfig(String name, String baseUrl, String apiKey, String model, long timeoutMs) {
+        this(name, baseUrl, apiKey, model, timeoutMs, PricingConfig.FREE);
     }
 
     /**
@@ -44,7 +54,7 @@ public record ProviderConfig(
      */
     @Override
     public String toString() {
-        return "ProviderConfig[name=%s, baseUrl=%s, model=%s, timeoutMs=%d, apiKey=***]"
-                .formatted(name, baseUrl, model, timeoutMs);
+        return "ProviderConfig[name=%s, baseUrl=%s, model=%s, timeoutMs=%d, pricing=%s, apiKey=***]"
+                .formatted(name, baseUrl, model, timeoutMs, pricing);
     }
 }

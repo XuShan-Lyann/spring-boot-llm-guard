@@ -6,7 +6,7 @@
 
     <groupId>io.github.llmguard</groupId>
     <artifactId>spring-boot-llm-guard</artifactId>
-    <version>0.1.0</version>
+    <version>0.2.0</version>
     <packaging>pom</packaging>
 
     <name>spring-boot-llm-guard</name>
@@ -23,6 +23,7 @@
         <module>llm-guard-core</module>
         <module>llm-guard-spring-boot-autoconfigure</module>
         <module>llm-guard-spring-boot-starter</module>
+        <module>llm-guard-redis</module>
         <module>llm-guard-demo</module>
     </modules>
 
@@ -55,6 +56,11 @@
             <dependency>
                 <groupId>io.github.llmguard</groupId>
                 <artifactId>llm-guard-spring-boot-starter</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.github.llmguard</groupId>
+                <artifactId>llm-guard-redis</artifactId>
                 <version>${project.version}</version>
             </dependency>
         </dependencies>

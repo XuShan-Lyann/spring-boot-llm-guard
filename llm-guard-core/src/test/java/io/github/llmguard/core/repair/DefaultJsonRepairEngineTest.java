@@ -8,10 +8,10 @@ import io.github.llmguard.core.MockLlmHttpServer;
 import io.github.llmguard.core.MockLlmHttpServer.Response;
 import io.github.llmguard.core.audit.AuditRecord;
 import io.github.llmguard.core.audit.CallStatus;
-import io.github.llmguard.core.client.DefaultLlmGuardClient;
 import io.github.llmguard.core.config.AuditConfig;
 import io.github.llmguard.core.config.ProviderConfig;
 import io.github.llmguard.core.config.RepairConfig;
+import io.github.llmguard.core.client.DefaultLlmGuardClient;
 import io.github.llmguard.core.exception.JsonRepairFailedException;
 import io.github.llmguard.core.model.GuardedResult;
 import io.github.llmguard.core.model.LlmRequest;
@@ -146,6 +146,51 @@ class DefaultJsonRepairEngineTest {
                     });
 
             assertThat(server.callCount()).isEqualTo(3);
+        }
+    }
+
+    @Test
+    void shouldRepairMissingRequiredRecordFieldWhenStrictEnabledAndAllowWhenDisabled() throws Exception {
+        try (var server = MockLlmHttpServer.start(req -> {
+            if (req.callNumber() == 1) {
+                return Response.json(200, MockLlmHttpServer.openAiPayload("m", "{\"age\": 25}", 10, 5));
+            }
+            return Response.json(200, MockLlmHttpServer.openAiPayload("m", "{\"name\":\"Clara\",\"age\":25}", 20, 10));
+        })) {
+            DefaultLlmGuardClient strictClient = new DefaultLlmGuardClient(
+                    List.of(new ProviderConfig("mock", server.baseUrl(), "k1", "m", 2000)),
+                    objectMapper,
+                    new DefaultJsonRepairEngine(objectMapper, new RepairConfig(true, 2, true)),
+                    new SimpleTokenEstimator(),
+                    rec -> {},
+                    AuditConfig.DEFAULT
+            );
+
+            GuardedResult<UserProfile> strictResult = strictClient.chatForObjectWithMeta(
+                    LlmRequest.ofUserPrompt("profile"),
+                    UserProfile.class
+            );
+            assertThat(strictResult.data()).isEqualTo(new UserProfile("Clara", 25));
+            assertThat(strictResult.repairAttempts()).isEqualTo(1);
+        }
+
+        try (var server = MockLlmHttpServer.start(req ->
+                Response.json(200, MockLlmHttpServer.openAiPayload("m", "{\"age\": 25}", 10, 5)))) {
+            DefaultLlmGuardClient relaxedClient = new DefaultLlmGuardClient(
+                    List.of(new ProviderConfig("mock", server.baseUrl(), "k1", "m", 2000)),
+                    objectMapper,
+                    new DefaultJsonRepairEngine(objectMapper, new RepairConfig(true, 2, false)),
+                    new SimpleTokenEstimator(),
+                    rec -> {},
+                    AuditConfig.DEFAULT
+            );
+
+            GuardedResult<UserProfile> relaxedResult = relaxedClient.chatForObjectWithMeta(
+                    LlmRequest.ofUserPrompt("profile"),
+                    UserProfile.class
+            );
+            assertThat(relaxedResult.data()).isEqualTo(new UserProfile(null, 25));
+            assertThat(relaxedResult.repairAttempts()).isZero();
         }
     }
 }

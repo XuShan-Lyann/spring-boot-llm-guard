@@ -14,6 +14,7 @@ import io.github.llmguard.core.exception.JsonRepairFailedException;
 import io.github.llmguard.core.exception.LlmGuardException;
 import io.github.llmguard.core.exception.ProviderClientException;
 import io.github.llmguard.core.exception.ProviderFailure;
+import io.github.llmguard.core.metrics.LlmGuardMetrics;
 import io.github.llmguard.core.model.ChatMessage;
 import io.github.llmguard.core.model.GuardedResult;
 import io.github.llmguard.core.model.LlmRequest;
@@ -31,6 +32,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -56,6 +58,7 @@ public class DefaultLlmGuardClient implements LlmGuardClient {
     private final TokenEstimator tokenEstimator;
     private final AuditLogger auditLogger;
     private final AuditConfig auditConfig;
+    private final LlmGuardMetrics metrics;
 
     public DefaultLlmGuardClient(
             List<ProviderConfig> providerConfigs,
@@ -65,11 +68,24 @@ public class DefaultLlmGuardClient implements LlmGuardClient {
             AuditLogger auditLogger,
             AuditConfig auditConfig
     ) {
+        this(providerConfigs, objectMapper, jsonRepairEngine, tokenEstimator, auditLogger, auditConfig, LlmGuardMetrics.NOOP);
+    }
+
+    public DefaultLlmGuardClient(
+            List<ProviderConfig> providerConfigs,
+            ObjectMapper objectMapper,
+            JsonRepairEngine jsonRepairEngine,
+            TokenEstimator tokenEstimator,
+            AuditLogger auditLogger,
+            AuditConfig auditConfig,
+            LlmGuardMetrics metrics
+    ) {
         this.objectMapper = Objects.requireNonNull(objectMapper, "objectMapper must not be null");
         this.jsonRepairEngine = Objects.requireNonNull(jsonRepairEngine, "jsonRepairEngine must not be null");
         this.tokenEstimator = Objects.requireNonNull(tokenEstimator, "tokenEstimator must not be null");
         this.auditLogger = Objects.requireNonNull(auditLogger, "auditLogger must not be null");
         this.auditConfig = auditConfig == null ? AuditConfig.DEFAULT : auditConfig;
+        this.metrics = metrics == null ? LlmGuardMetrics.NOOP : metrics;
 
         List<ProviderConfig> safeConfigs = providerConfigs == null ? List.of() : List.copyOf(providerConfigs);
         this.providers = safeConfigs.stream()
@@ -87,6 +103,8 @@ public class DefaultLlmGuardClient implements LlmGuardClient {
         String providerName = null;
         String model = null;
         TokenUsage usage = TokenUsage.ZERO;
+        long costMicros = 0L;
+        String currency = null;
         int failoverCount = 0;
         String errorCode = null;
         String errorMessage = null;
@@ -99,6 +117,8 @@ public class DefaultLlmGuardClient implements LlmGuardClient {
             providerName = response.providerName();
             model = response.model();
             usage = response.usage();
+            costMicros = response.costMicros();
+            currency = response.currency();
             failoverCount = response.failoverCount();
             responsePreview = auditConfig.logPayload() ? response.content() : null;
             return response;
@@ -123,7 +143,7 @@ public class DefaultLlmGuardClient implements LlmGuardClient {
         } finally {
             long latencyMs = elapsedMillis(startNanos);
             String requestPreview = auditConfig.logPayload() ? summarizeRequest(request) : null;
-            auditLogger.record(new AuditRecord(
+            AuditRecord auditRecord = new AuditRecord(
                     traceId,
                     Instant.now(),
                     providerName,
@@ -139,8 +159,12 @@ public class DefaultLlmGuardClient implements LlmGuardClient {
                     errorCode,
                     errorMessage,
                     requestPreview,
-                    responsePreview
-            ));
+                    responsePreview,
+                    costMicros,
+                    currency
+            );
+            auditLogger.record(auditRecord);
+            emitMetric(auditRecord);
         }
     }
 
@@ -156,6 +180,8 @@ public class DefaultLlmGuardClient implements LlmGuardClient {
         AtomicReference<String> providerName = new AtomicReference<>();
         AtomicReference<String> model = new AtomicReference<>();
         AtomicReference<TokenUsage> totalUsage = new AtomicReference<>(TokenUsage.ZERO);
+        AtomicLong totalCostMicros = new AtomicLong(0L);
+        AtomicReference<String> currency = new AtomicReference<>();
         AtomicInteger totalFailoverCount = new AtomicInteger(0);
         AtomicInteger repairAttempts = new AtomicInteger(0);
         AtomicReference<String> lastRawContent = new AtomicReference<>();
@@ -169,6 +195,8 @@ public class DefaultLlmGuardClient implements LlmGuardClient {
             providerName.set(initialResponse.providerName());
             model.set(initialResponse.model());
             totalUsage.set(initialResponse.usage());
+            totalCostMicros.set(initialResponse.costMicros());
+            currency.set(initialResponse.currency());
             totalFailoverCount.set(initialResponse.failoverCount());
             lastRawContent.set(initialResponse.content());
 
@@ -185,6 +213,8 @@ public class DefaultLlmGuardClient implements LlmGuardClient {
                         preferredProviderIndex.set(repairOutcome.providerIndex());
                         LlmResponse repairResponse = repairOutcome.response();
                         totalUsage.updateAndGet(existing -> existing.plus(repairResponse.usage()));
+                        totalCostMicros.addAndGet(repairResponse.costMicros());
+                        currency.set(repairResponse.currency());
                         totalFailoverCount.addAndGet(repairResponse.failoverCount());
                         providerName.set(repairResponse.providerName());
                         model.set(repairResponse.model());
@@ -203,7 +233,9 @@ public class DefaultLlmGuardClient implements LlmGuardClient {
                     totalUsage.get(),
                     totalFailoverCount.get(),
                     repairResult.repairAttempts(),
-                    latencyMs
+                    latencyMs,
+                    totalCostMicros.get(),
+                    currency.get() != null ? currency.get() : "USD"
             );
         } catch (JsonRepairFailedException ex) {
             repairAttempts.set(ex.getAttempts());
@@ -234,7 +266,7 @@ public class DefaultLlmGuardClient implements LlmGuardClient {
             TokenUsage finalUsage = totalUsage.get();
             String requestPreview = auditConfig.logPayload() ? summarizeRequest(request) : null;
             String responsePreview = auditConfig.logPayload() ? lastRawContent.get() : null;
-            auditLogger.record(new AuditRecord(
+            AuditRecord auditRecord = new AuditRecord(
                     traceId,
                     Instant.now(),
                     providerName.get(),
@@ -250,8 +282,20 @@ public class DefaultLlmGuardClient implements LlmGuardClient {
                     errorCode,
                     errorMessage,
                     requestPreview,
-                    responsePreview
-            ));
+                    responsePreview,
+                    totalCostMicros.get(),
+                    currency.get()
+            );
+            auditLogger.record(auditRecord);
+            emitMetric(auditRecord);
+        }
+    }
+
+    private void emitMetric(AuditRecord record) {
+        try {
+            metrics.record(record);
+        } catch (RuntimeException ignored) {
+            // Metrics failures must never impact primary business flows.
         }
     }
 
@@ -278,7 +322,9 @@ public class DefaultLlmGuardClient implements LlmGuardClient {
                         .body(String.class);
 
                 ParsedChatCompletion completion = parseChatCompletion(config, rawJson, request);
-                TokenUsageContext.record(completion.usage());
+                long costMicros = config.pricing().calculateCostMicros(completion.usage());
+                String currency = config.pricing().currency();
+                TokenUsageContext.record(completion.usage(), costMicros);
                 long latencyMs = elapsedMillis(attemptStart);
 
                 LlmResponse response = new LlmResponse(
@@ -287,7 +333,9 @@ public class DefaultLlmGuardClient implements LlmGuardClient {
                         completion.model(),
                         completion.usage(),
                         offset,
-                        latencyMs
+                        latencyMs,
+                        costMicros,
+                        currency
                 );
                 return new ProviderCallOutcome(response, index);
             } catch (HttpClientErrorException ex) {

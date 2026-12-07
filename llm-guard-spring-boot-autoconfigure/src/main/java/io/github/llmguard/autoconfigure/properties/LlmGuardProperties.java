@@ -3,6 +3,8 @@ package io.github.llmguard.autoconfigure.properties;
 import io.github.llmguard.core.config.AuditConfig;
 import io.github.llmguard.core.config.ProviderConfig;
 import io.github.llmguard.core.config.RepairConfig;
+import io.github.llmguard.core.cost.PricingConfig;
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -17,6 +19,7 @@ public class LlmGuardProperties {
     private List<ProviderProperties> providers = new ArrayList<>();
     private RepairProperties repair = new RepairProperties();
     private AuditProperties audit = new AuditProperties();
+    private MetricsProperties metrics = new MetricsProperties();
 
     public boolean isEnabled() {
         return enabled;
@@ -50,6 +53,14 @@ public class LlmGuardProperties {
         this.audit = audit == null ? new AuditProperties() : audit;
     }
 
+    public MetricsProperties getMetrics() {
+        return metrics;
+    }
+
+    public void setMetrics(MetricsProperties metrics) {
+        this.metrics = metrics == null ? new MetricsProperties() : metrics;
+    }
+
     public List<ProviderConfig> toProviderConfigs() {
         return providers.stream().map(ProviderProperties::toProviderConfig).toList();
     }
@@ -68,6 +79,7 @@ public class LlmGuardProperties {
         private String apiKey;
         private String model;
         private long timeoutMs = 15_000L;
+        private PricingProperties pricing = new PricingProperties();
 
         public String getName() {
             return name;
@@ -109,14 +121,57 @@ public class LlmGuardProperties {
             this.timeoutMs = timeoutMs;
         }
 
+        public PricingProperties getPricing() {
+            return pricing;
+        }
+
+        public void setPricing(PricingProperties pricing) {
+            this.pricing = pricing == null ? new PricingProperties() : pricing;
+        }
+
         public ProviderConfig toProviderConfig() {
-            return new ProviderConfig(name, baseUrl, apiKey, model, timeoutMs);
+            return new ProviderConfig(name, baseUrl, apiKey, model, timeoutMs, pricing.toPricingConfig());
+        }
+    }
+
+    public static class PricingProperties {
+        private BigDecimal inputCostPerMillion = BigDecimal.ZERO;
+        private BigDecimal outputCostPerMillion = BigDecimal.ZERO;
+        private String currency = "USD";
+
+        public BigDecimal getInputCostPerMillion() {
+            return inputCostPerMillion;
+        }
+
+        public void setInputCostPerMillion(BigDecimal inputCostPerMillion) {
+            this.inputCostPerMillion = inputCostPerMillion == null ? BigDecimal.ZERO : inputCostPerMillion;
+        }
+
+        public BigDecimal getOutputCostPerMillion() {
+            return outputCostPerMillion;
+        }
+
+        public void setOutputCostPerMillion(BigDecimal outputCostPerMillion) {
+            this.outputCostPerMillion = outputCostPerMillion == null ? BigDecimal.ZERO : outputCostPerMillion;
+        }
+
+        public String getCurrency() {
+            return currency;
+        }
+
+        public void setCurrency(String currency) {
+            this.currency = currency;
+        }
+
+        public PricingConfig toPricingConfig() {
+            return new PricingConfig(inputCostPerMillion, outputCostPerMillion, currency);
         }
     }
 
     public static class RepairProperties {
         private boolean enabled = true;
         private int maxRetries = 2;
+        private boolean strictRequiredFields = true;
 
         public boolean isEnabled() {
             return enabled;
@@ -134,8 +189,16 @@ public class LlmGuardProperties {
             this.maxRetries = maxRetries;
         }
 
+        public boolean isStrictRequiredFields() {
+            return strictRequiredFields;
+        }
+
+        public void setStrictRequiredFields(boolean strictRequiredFields) {
+            this.strictRequiredFields = strictRequiredFields;
+        }
+
         public RepairConfig toRepairConfig() {
-            return new RepairConfig(enabled, maxRetries);
+            return new RepairConfig(enabled, maxRetries, strictRequiredFields);
         }
     }
 
@@ -170,6 +233,18 @@ public class LlmGuardProperties {
 
         public AuditConfig toAuditConfig() {
             return new AuditConfig(enabled, logPayload, maxPayloadLength);
+        }
+    }
+
+    public static class MetricsProperties {
+        private boolean enabled = true;
+
+        public boolean isEnabled() {
+            return enabled;
+        }
+
+        public void setEnabled(boolean enabled) {
+            this.enabled = enabled;
         }
     }
 }

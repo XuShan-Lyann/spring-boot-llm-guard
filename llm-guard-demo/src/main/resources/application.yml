@@ -1,6 +1,12 @@
 server:
   port: ${SERVER_PORT:8080}
 
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,metrics,prometheus
+
 llm:
   guard:
     enabled: true
@@ -10,14 +16,25 @@ llm:
         api-key: demo-mock-key
         model: mock-gpt-primary
         timeout-ms: 5000
+        pricing:
+          input-cost-per-million: 500.0
+          output-cost-per-million: 1000.0
+          currency: USD
       - name: mock-backup
         base-url: http://localhost:${server.port:8080}/mock/backup/v1
         api-key: demo-mock-key
         model: mock-gpt-backup
         timeout-ms: 5000
+        pricing:
+          input-cost-per-million: 500.0
+          output-cost-per-million: 1000.0
+          currency: USD
     repair:
       enabled: true
       max-retries: 2
+      strict-required-fields: true
     audit:
       enabled: true
       log-payload: false
+    metrics:
+      enabled: true

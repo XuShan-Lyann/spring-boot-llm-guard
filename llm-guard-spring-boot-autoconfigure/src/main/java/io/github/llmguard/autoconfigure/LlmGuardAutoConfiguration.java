@@ -1,6 +1,7 @@
 package io.github.llmguard.autoconfigure;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.llmguard.autoconfigure.aspect.LlmBudgetLimitAspect;
 import io.github.llmguard.autoconfigure.aspect.LlmRateLimitAspect;
 import io.github.llmguard.autoconfigure.properties.LlmGuardProperties;
 import io.github.llmguard.core.audit.AuditLogger;
@@ -8,6 +9,9 @@ import io.github.llmguard.core.audit.Slf4jAuditLogger;
 import io.github.llmguard.core.client.DefaultLlmGuardClient;
 import io.github.llmguard.core.client.LlmGuardClient;
 import io.github.llmguard.core.config.ProviderConfig;
+import io.github.llmguard.core.metrics.LlmGuardMetrics;
+import io.github.llmguard.core.quota.BudgetQuotaStore;
+import io.github.llmguard.core.quota.DefaultBudgetQuotaStore;
 import io.github.llmguard.core.quota.InMemoryTokenQuotaStore;
 import io.github.llmguard.core.quota.TokenQuotaStore;
 import io.github.llmguard.core.repair.DefaultJsonRepairEngine;
@@ -44,6 +48,12 @@ public class LlmGuardAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean
+    public BudgetQuotaStore budgetQuotaStore(TokenQuotaStore tokenQuotaStore) {
+        return new DefaultBudgetQuotaStore(tokenQuotaStore);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
     public TokenEstimator tokenEstimator() {
         return new SimpleTokenEstimator();
     }
@@ -52,6 +62,12 @@ public class LlmGuardAutoConfiguration {
     @ConditionalOnMissingBean
     public AuditLogger auditLogger(LlmGuardProperties properties) {
         return new Slf4jAuditLogger(properties.toAuditConfig());
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    public LlmGuardMetrics llmGuardMetrics() {
+        return LlmGuardMetrics.NOOP;
     }
 
     @Bean
@@ -71,7 +87,8 @@ public class LlmGuardAutoConfiguration {
             ObjectProvider<ObjectMapper> objectMapperProvider,
             JsonRepairEngine jsonRepairEngine,
             TokenEstimator tokenEstimator,
-            AuditLogger auditLogger
+            AuditLogger auditLogger,
+            LlmGuardMetrics metrics
     ) {
         List<ProviderConfig> providerConfigs = properties.toProviderConfigs();
         if (providerConfigs.isEmpty()) {
@@ -85,14 +102,30 @@ public class LlmGuardAutoConfiguration {
                 jsonRepairEngine,
                 tokenEstimator,
                 auditLogger,
-                properties.toAuditConfig()
+                properties.toAuditConfig(),
+                metrics
         );
     }
 
     @Bean
     @ConditionalOnMissingBean
     @ConditionalOnClass(Aspect.class)
-    public LlmRateLimitAspect llmRateLimitAspect(TokenQuotaStore tokenQuotaStore, AuditLogger auditLogger) {
-        return new LlmRateLimitAspect(tokenQuotaStore, auditLogger);
+    public LlmRateLimitAspect llmRateLimitAspect(
+            TokenQuotaStore tokenQuotaStore,
+            AuditLogger auditLogger,
+            LlmGuardMetrics metrics
+    ) {
+        return new LlmRateLimitAspect(tokenQuotaStore, auditLogger, metrics);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean
+    @ConditionalOnClass(Aspect.class)
+    public LlmBudgetLimitAspect llmBudgetLimitAspect(
+            BudgetQuotaStore budgetQuotaStore,
+            AuditLogger auditLogger,
+            LlmGuardMetrics metrics
+    ) {
+        return new LlmBudgetLimitAspect(budgetQuotaStore, auditLogger, metrics);
     }
 }

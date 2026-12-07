@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.actuate.observability.AutoConfigureObservability;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.http.HttpStatus;
@@ -14,6 +15,7 @@ import org.springframework.http.ResponseEntity;
         webEnvironment = SpringBootTest.WebEnvironment.DEFINED_PORT,
         properties = "server.port=18089"
 )
+@AutoConfigureObservability
 class DemoApplicationTests {
 
     @Autowired
@@ -49,5 +51,23 @@ class DemoApplicationTests {
 
         ResponseEntity<Map> otherUserRateLimit = restTemplate.getForEntity("/demo/rate-limit?userId=u2", Map.class);
         assertThat(otherUserRateLimit.getStatusCode()).isEqualTo(HttpStatus.OK);
+
+        // v0.2.0: USD Monetary budget-limit demo ($0.08 limit, each call costs $0.10)
+        ResponseEntity<Map> firstBudget = restTemplate.getForEntity("/demo/budget-limit?userId=u1", Map.class);
+        assertThat(firstBudget.getStatusCode()).isEqualTo(HttpStatus.OK);
+
+        ResponseEntity<Map> secondBudget = restTemplate.getForEntity("/demo/budget-limit?userId=u1", Map.class);
+        assertThat(secondBudget.getStatusCode()).isEqualTo(HttpStatus.TOO_MANY_REQUESTS);
+        assertThat(secondBudget.getBody()).containsEntry("errorCode", "BUDGET_EXCEEDED");
+
+        // v0.2.0: Prometheus metrics endpoint
+        ResponseEntity<String> prometheusResp = restTemplate.getForEntity("/actuator/prometheus", String.class);
+        assertThat(prometheusResp.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(prometheusResp.getBody())
+                .contains("llm_guard_requests_total")
+                .contains("llm_guard_tokens_total")
+                .contains("llm_guard_failovers_total")
+                .contains("llm_guard_repairs_total")
+                .contains("llm_guard_cost_micros_total");
     }
 }
